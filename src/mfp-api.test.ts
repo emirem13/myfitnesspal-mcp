@@ -56,6 +56,7 @@ function makeFake(opts: FakeOptions = {}) {
     accessTokens: new Set<string>(),
     refreshTokens: new Set<string>(["rt-grant"]),
     revoked: new Set<string>(),
+    deleted: [] as string[],
   };
   const issue = () => {
     state.tokenCounter++;
@@ -170,6 +171,10 @@ function makeFake(opts: FakeOptions = {}) {
       const hasNext = page * pageSize < all.length;
       const link: Record<string, string> = hasNext ? { Link: `<${API_BASE}/v2/diary?page=${page + 1}&entry_date=${date}&types=${types.join(",")}&max_items=${pageSize}>; rel=next` } : {};
       return json(200, { items: slice }, link);
+    }
+    if (path.startsWith("/v2/diary/") && init?.method === "DELETE") {
+      state.deleted.push(decodeURIComponent(path.slice("/v2/diary/".length)));
+      return new Response(null, { status: 204 });
     }
     if (path === "/v2/measurements") {
       return json(200, { items: (opts.measurements ?? (() => []))(url.searchParams.get("entry_date") ?? "") });
@@ -403,6 +408,23 @@ describe("getDiary", () => {
     expect(f.items).toEqual([{ type: "water", date: "2026-08-25", cups: 4, milliliters: 946 }]);
     expect(fake.state.diaryRequests[0]).toContain("types=water");
     expect(fake.state.diaryRequests[0]).toContain("fields%5B%5D=cups");
+  });
+});
+
+describe("deleteDiaryEntry", () => {
+  it("sends DELETE v2/diary/{id} and drops only that day's cached diary", async () => {
+    const kv = new FakeKV();
+    const fake = makeFake();
+    const c = client(fake, { cache: kv as unknown as KVNamespace, sealSecret: "s" });
+    await c.getDiary("2026-08-24");
+    await c.getDiary("2026-08-25");
+    const res = await c.deleteDiaryEntry("2026-08-25-f1", "2026-08-25");
+    expect(res.status).toBe(204);
+    expect(fake.state.deleted).toEqual(["2026-08-25-f1"]);
+    expect(fake.state.requests).toContain("DELETE /v2/diary/2026-08-25-f1");
+    const keys = Array.from(kv.store.keys());
+    expect(keys.some((k) => k.includes(":diary:2026-08-25:"))).toBe(false);
+    expect(keys.some((k) => k.includes(":diary:2026-08-24:"))).toBe(true);
   });
 });
 
