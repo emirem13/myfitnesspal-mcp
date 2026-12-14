@@ -28,6 +28,7 @@ body composition *and* fuelling.
 | `get_weight_log` | Weight entries recorded in MFP |
 | `get_profile` | Name, sex, birthdate/age, height, locale + token status |
 | `run_diagnostics` | End-to-end probe: token refresh, profile, which diary types/fields the account accepts (with raw samples), measurements, candidate goal endpoints |
+| `delete_diary_entry` | Remove **one** food entry by day + entry id (`DELETE v2/diary/{id}`), checking it exists first and re-reading the day afterwards to confirm it's gone |
 | `query_endpoint` | Escape hatch: call **any** `api.myfitnesspal.com` / identity endpoint with the connector's auth applied |
 | `refresh_data` | Drop cached days + remembered request shape, refresh the token |
 | `delete_my_data` | Delete everything cached for your account |

@@ -496,6 +496,65 @@ export function registerTools(server: McpServer, getClient: () => MfpClient, tim
     },
   );
 
+  // The one destructive write: remove a single food entry the user asked to remove.
+  server.registerTool(
+    "delete_diary_entry",
+    {
+      title: "Delete One Diary Food Entry",
+      description:
+        "Delete ONE food entry from the MyFitnessPal diary, only when the user explicitly asked to remove it. Pass the day and the entry's `id` (the `id` on each row of get_daily_nutrition's `foods`). The tool first checks the entry exists on that day, deletes it, then re-reads the day to confirm it is gone, and returns what was removed. This cannot be undone; to put it back, log it again.",
+      inputSchema: {
+        date: ISO_DATE.describe("Diary day the entry belongs to, YYYY-MM-DD."),
+        entry_id: z
+          .string()
+          .regex(/^[A-Za-z0-9-]{1,64}$/)
+          .describe("The food entry's id, e.g. \"d1148bf5-34af-42ea-8772-391bfc47f28e\" (from get_daily_nutrition foods[].id)."),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
+    },
+    async ({ date, entry_id }) => {
+      try {
+        const client = getClient();
+        const describe = (item: Record<string, unknown>) => {
+          const food = (item.food ?? {}) as Record<string, unknown>;
+          const nc = (item.nutritional_contents ?? {}) as Record<string, unknown>;
+          const energy = (nc.energy ?? {}) as Record<string, unknown>;
+          return {
+            id: item.id,
+            meal: item.meal_name,
+            description: food.description,
+            servings: item.servings,
+            energy_kcal: typeof energy.value === "number" ? round(energy.value, 0) : undefined,
+            protein_g: typeof nc.protein === "number" ? round(nc.protein) : undefined,
+          };
+        };
+        const before = await client.getDiary(date, { types: ["food_entry"], noCache: true });
+        const target = before.items.find((i) => i.id === entry_id);
+        if (!target) {
+          return errorResult(
+            new Error(
+              `No food entry with id ${entry_id} on ${date}. Entries on that day: ${JSON.stringify(before.items.filter((i) => i.type === "food_entry").map(describe))}`,
+            ),
+          );
+        }
+        const res = await client.deleteDiaryEntry(entry_id, date);
+        const after = await client.getDiary(date, { types: ["food_entry"], noCache: true });
+        const stillThere = after.items.some((i) => i.id === entry_id);
+        return jsonResult({
+          date,
+          deleted: describe(target),
+          http_status: res.status,
+          verified_gone: !stillThere,
+          note: stillThere
+            ? "MyFitnessPal accepted the request but the entry is still in the diary; it was NOT removed. Delete it in the app."
+            : "Removed. To undo, log the same food again.",
+        });
+      } catch (err) {
+        return errorResult(err);
+      }
+    },
+  );
+
   server.registerTool(
     "refresh_data",
     {

@@ -820,6 +820,32 @@ export class MfpClient {
     return items;
   }
 
+  /**
+   * Delete one diary entry by its id (`DELETE v2/diary/{id}`, the entry-id
+   * route the archived partner docs list next to `PATCH v2/diary/{id}`).
+   * Drops that day's cached diary so later reads see the change.
+   */
+  async deleteDiaryEntry(entryId: string, date: string): Promise<{ status: number }> {
+    const res = await this.request(`v2/diary/${encodeURIComponent(entryId)}`, { method: "DELETE" });
+    await this.forgetDiaryDay(date);
+    return { status: res.status };
+  }
+
+  /** Remove every cached diary fetch for one day. Returns how many were dropped. */
+  async forgetDiaryDay(date: string): Promise<number> {
+    if (!this.cache) return 0;
+    const prefix = this.key("diary", date) + ":";
+    let count = 0;
+    let cursor: string | undefined;
+    do {
+      const page = await this.cache.list({ prefix, cursor });
+      await Promise.all(page.keys.map((k) => this.cache!.delete(k.name)));
+      count += page.keys.length;
+      cursor = page.list_complete ? undefined : page.cursor;
+    } while (cursor);
+    return count;
+  }
+
   /** Try a request and report the outcome instead of throwing (diagnostics). */
   async probe(path: string, query?: Record<string, string | string[] | undefined>, base: "api" | "identity" = "api"): Promise<ProbeResult> {
     try {
